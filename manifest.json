@@ -3,6 +3,6 @@
   "description": "Heist puzzle decoder and Fast Flee helper",
   "authors": [{ "name": "me" }],
   "main": "index.js",
-  "hash": "d5da5dd5078b99856a001d457366b7c853cd6a1c703834cc395f9d3ee434d77c",
+  "hash": "3588fb568e0a12962cfa66b0c0fd7f7ece0ed49a9974f84a3d5ba4bf9910e017",
   "vendetta": { "icon": "ic_message_edit" }
 }
