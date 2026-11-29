@@ -177,6 +177,8 @@ thumbnail: img(e.thumbnail),
 attachments: (m.attachments || []).map(function (a) {
 return { url: a.url, proxy_url: a.proxyURL || a.proxy_url, content_type: a.content_type || a.contentType };
 }),
+run: policeStamp(m),
+blackout: isBlackout(m),
 };
 }
 function localCall(path, body, ms) {
@@ -255,7 +257,7 @@ if (!FILL_DEBUG) return;
 setTimeout(function () {
 try { alerts.showConfirmationAlert({ title: "Quick Decode box fill", content: msg, confirmText: "OK" }); } catch (e) {}
 }, 300);
-  }
+}
   function fillBox(message, answer) {
 if (!FILL_BOX) return;
 try {
@@ -505,7 +507,7 @@ say("decoding...");
 decodeNow(message);
 }
 const preSeen = {};
-                           function onNewMessage(ev) {
+  function onNewMessage(ev) {
 try {
 const m = ev && ev.message;
 if (!m || !m.id || preSeen[m.id] || !m.author || !m.author.bot) return;
@@ -576,6 +578,7 @@ if (/ladder|stairs/i.test(a)) { say("fast flee: on the ladder - waiting for the 
 say("fast flee: at the door - done (silent)"); return "exit";      // a63: at the green door -> no alert, no message
 }
 lastStairs = /STAIRS/.test(String(r.answer || ""));
+lastRoute = chunks.join("");
 say("fast flee " + chunks.length + " messages: " + chunks.join(" "));
 for (let i = 0; i < chunks.length; i++) {
 if (promptAt[ch] > t0) { say("fast flee: game asked 'Do you want to flee?' - stopped"); return "exit"; }   // a64
@@ -591,6 +594,7 @@ return "sent";
 }
 return "error";
 }
+let lastRoute = "";
 let lastStairs = false;          // a76: the last route the bot gave was a STAIRS route -> after sending it, wait for the NEXT floor map
 // a76: wait until the newest heist map shows a different floor than `fromFloor` (polls the message store, so an EDITED map message is seen too)
 async function waitFloorChange(ch, fromFloor, t0, maxMs) {
@@ -606,7 +610,9 @@ return null;
 }
 async function fastFleeLoop(ch, cur, stopFloor) {
 const seen = {}; seen[cur.id] = 1;
-for (let round = 0; round < FAST_ROUNDS; round++) {
+const maxRounds = isBlackout(cur) ? BLACKOUT_ROUNDS : FAST_ROUNDS;      // a77
+let sameRoute = 0, prevRoute = "";
+for (let round = 0; round < maxRounds; round++) {
 if (!inChannel(ch)) { say("fast flee stopped: left the channel"); return "left"; }
 const tStart = Date.now();
 const startFloor = floorOf(cur);                       // a75: plan ONCE per floor - the map is read again only when the floor changes
@@ -614,6 +620,8 @@ if (stopFloor && startFloor === stopFloor) { say("fast flee: reached floor " + s
 const settleMs = startFloor === 1 ? F1_SETTLE : FAST_SETTLE;
 seedPolice(cur);
 lastStairs = false;
+lastRoute = "";
+const bo = isBlackout(cur);                            // a77: blackout map -> the bot plans on the stitched map and re-plans after every batch
 const wait = waitForMap(ch, seen, FLEE_WAIT);          // listen BEFORE sending so no map is missed
 const st = await fastFleeCore(ch, cur);
 if (st === "stop" || stopAt[ch] > tStart) { toast("Fast flee stopped (guard / sensor / life lost) - tap Fast flee to start again"); return "stop"; }
@@ -645,11 +653,15 @@ seen[n2.id] = 1; nm = n2;
 }
 if (promptAt[ch] > tStart) { if (AUTO_TYPE_FLEE) sendText(ch, "flee"); return "exit"; }
 const nextMap = latestMap(ch, nm), nf = floorOf(nextMap);
-if (startFloor && nf && nf === startFloor) { say("fast flee: still floor " + nf + " - not planning again (only a new floor is read)"); return "done"; }   // a75
+if (bo && startFloor && nf === startFloor) {          // a77: blackout - same floor is NOT the end: plan again on the newly revealed map
+sameRoute = (lastRoute && lastRoute === prevRoute) ? sameRoute + 1 : 0;
+prevRoute = lastRoute;
+if (sameRoute >= 3) { say("fast flee (blackout): same route 3 times - not moving, stopped"); return "done"; }
+} else if (startFloor && nf && nf === startFloor) { say("fast flee: still floor " + nf + " - not planning again (only a new floor is read)"); return "done"; }   // a75
 cur = nextMap;
 seen[cur.id] = 1;
 }
-say("fast flee: stopped after " + FAST_ROUNDS + " rounds");
+say("fast flee: stopped after " + maxRounds + " rounds");
 return "limit";
 }
 async function fastFleeNow(message, stopFloor) {
@@ -658,6 +670,51 @@ if (!inChannel(ch)) { alertMsg("Fast flee: open the heist channel first"); retur
 if (!claim(ch)) return;
 try { await fastFleeLoop(ch, latestMap(ch, message), stopFloor || 0); } finally { release(ch); }
 }
+// ===================== a77: BLACKOUT - every map is added to the bot's stitched map, and you get the whole map every 15 s =====================
+const BLACKOUT_ROUNDS = 60;      // Fast flee in blackout plans again after every batch, so it needs more rounds
+const BLACKOUT_AUTOMAP = true;   // add every blackout Heist Map to the stitched map the moment it appears
+const BLACKOUT_SEND_MS = 15000;  // send the stitched map (only YOU see it) this often while new maps keep coming
+const BLACKOUT_IDLE_MS = 90000;  // no new blackout map for this long = heist over, stop sending
+function isBlackout(m) {
+try { return isHeistMap(m) && /blackout/i.test(evText(m)); } catch (e) { return false; }
+}
+const bm = { ch: null, at: 0, n: 0, sentN: 0 };
+const addedKey = {};
+function onBlackoutMap(ev) {
+try {
+if (!BLACKOUT_AUTOMAP || !LOCAL_LINK) return;
+const m = ev && ev.message;
+if (!m || !m.id || !m.author || !m.author.bot || !(m.embeds || []).length) return;
+if (!isBlackout(m) || !mentionsMe(m)) return;
+const pl = payload(m);
+const key = m.id + "|" + ((pl.embeds[0] && pl.embeds[0].image && pl.embeds[0].image.url) || "");
+if (addedKey[m.id] === key) return;
+if (!pl.embeds[0] || !pl.embeds[0].image || !pl.embeds[0].image.url) return;      // image not loaded yet (a later MESSAGE_UPDATE has it)
+addedKey[m.id] = key;
+bm.ch = m.channel_id; bm.at = Date.now(); bm.n++;
+if (Date.now() < localDownUntil) return;
+localCall("/mapadd", pl, 8000).then(function () { localState = "ok"; }, linkDown);
+} catch (e) {}
+}
+function sendStitchedMap() {
+try {
+if (!BLACKOUT_AUTOMAP || !bm.ch || bm.n === bm.sentN) return;       // nothing new since the last send
+if (Date.now() - bm.at > BLACKOUT_IDLE_MS) return;                  // heist over
+if (!inChannel(bm.ch)) return;
+const m = latestMap(bm.ch, null);
+if (!m || !isBlackout(m)) return;
+bm.sentN = bm.n;
+runDecode(m);                                                       // the bot answers with the stitched map picture (only you see it)
+} catch (e) { say("send map failed: " + (e && e.message)); }
+}
+if (Flux && Flux.subscribe) {
+try {
+Flux.subscribe("MESSAGE_CREATE", onBlackoutMap);
+Flux.subscribe("MESSAGE_UPDATE", onBlackoutMap);
+unpatches.push(function () { try { Flux.unsubscribe("MESSAGE_CREATE", onBlackoutMap); Flux.unsubscribe("MESSAGE_UPDATE", onBlackoutMap); } catch (e) {} });
+} catch (e) {}
+}
+try { const bid = setInterval(sendStitchedMap, BLACKOUT_SEND_MS); unpatches.push(function () { clearInterval(bid); }); } catch (e) {}
 const MENU = [
 { label: "Flee", run: function (m) { fleeNow(m); } },
 { label: "Fast flee", run: function (m) { fastFleeNow(m, 0); } },
@@ -732,7 +789,7 @@ return orig.apply(this, args);
 } catch (e) { say("could not patch " + name + ": " + (e && e.message)); }
 });
 });
-  // ---- from the old plugin: P = let Discord allow the double-tap reaction in puzzle channels (otherwise the tap is blocked before any hook runs)
+                    // ---- from the old plugin: P = let Discord allow the double-tap reaction in puzzle channels (otherwise the tap is blocked before any hook runs)
 const puzzleChan = {};
 function channelHasPuzzle(channelId) {
 const now = Date.now(), c = puzzleChan[channelId];
@@ -957,3 +1014,4 @@ Object.defineProperty(exports, "__esModule", { value: true });
 return exports;
 })({});
 
+                                                                  
