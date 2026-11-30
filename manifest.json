@@ -1,8 +1,7 @@
 {
   "name": "Quick Decode",
-  "description": "Heist puzzle decoder and Fast Flee helper",
-  "authors": [{ "name": "me" }],
+  "description": "Heist puzzle decoder, Flee / Fast flee, police timer and blackout alerts",
+  "authors": [{ "name": "Quick Decode" }],
   "main": "index.js",
-  "hash": "3588fb568e0a12962cfa66b0c0fd7f7ece0ed49a9974f84a3d5ba4bf9910e017",
-  "vendetta": { "icon": "ic_message_edit" }
+  "vendetta": { "icon": "ic_search" }
 }
