@@ -235,7 +235,7 @@ if (name === "setText" && !seenSig) seenSig = Array.prototype.map.call(args, fun
 } catch (e) {}
 });
 }
-// ===== PART 2 =====
+  // ===== PART 2 =====
 function pushToInput(text) {
 try {
 if (!InputCmds || typeof InputCmds.setText !== "function") return "no setText helper";
@@ -381,10 +381,11 @@ const F1_ACK = 1500, F1_GAP = 300, F1_SETTLE = 1500;
 function floorOf(m) { try { const t = (m.embeds || []).map(function (e) { return (e.rawTitle || e.title || ""); }).join(" ") + " " + (m.content || ""); const x = /floor\s*(\d+)/i.exec(t); return x ? +x[1] : 0; } catch (e) { return 0; } }
 const FAST_ACK = 700;           // a64: after each message wait (max ms) for the game's answer so the "Do you want to flee?" prompt can stop us
 const promptAt = {};
+const stopSeen = {};
 const stopAt = {};              // a69: guard / sensor / lost-life message -> STOP everything until Fast flee is tapped again
 const eventAt = {};             // a67: "Spotted by Guard" / "Sensor Triggered" / lost-a-life messages -> drop the old route, plan a new one
 function evText(m) { return (m.content || "") + " " + (m.embeds || []).map(function (e) { return (e.rawTitle || e.title || "") + " " + (e.rawDescription || e.description || ""); }).join(" "); }
-function isStopEvent(m) { try { return /spotted by guard|sensor triggered|lost a life|lives? left/i.test(evText(m)) && !isHeistMap(m); } catch (e) { return false; } }
+function isStopEvent(m) { try { return /spotted by guard|spotted by camera|crack the safe|sensor triggered|lost a life|lives? left/i.test(evText(m)) && !isHeistMap(m); } catch (e) { return false; } }
 function isEvent(m) { try { return /needs a keycard/i.test(evText(m)) && !isHeistMap(m); } catch (e) { return false; } }
 // a69: the mobile app freezes Discord's "Police arrives in 23 seconds" text -> read the real time stamp <t:UNIX:R> and show it ourselves
 function policeLine(m) {
@@ -412,7 +413,7 @@ const m = ev && ev.message;
 const pr = !!(m && m.id && m.author && m.author.bot && isPrompt(m));
 if (pr) promptAt[m.channel_id] = Date.now();
 const stp = !!(m && m.id && m.author && m.author.bot && !pr && isStopEvent(m));
-if (stp) stopAt[m.channel_id] = Date.now();
+if (stp && !stopSeen[m.id]) { stopSeen[m.id] = 1; stopAt[m.channel_id] = Date.now(); }
 const evn = stp || !!(m && m.id && m.author && m.author.bot && !pr && isEvent(m));
 if (evn && !stp) eventAt[m.channel_id] = Date.now();
 if (!mapWaiters.length || !m || !m.id || !m.author || !m.author.bot) return;
@@ -537,7 +538,7 @@ function (e) { localState = "unreachable (" + (e && e.message) + ")"; linkDown(e
 }, 2000);
 if (!cmdCache) setTimeout(function () { getCommand(null, null).then(function () { say("Decode command ready"); }, function () {}); }, 2500);
 
-// ===================== a76: MENU (Flee / Fast flee / Floor 1 / Floor 2 / Floor 3) + helpers =====================
+                   // ===================== a76: MENU (Flee / Fast flee / Floor 1 / Floor 2 / Floor 3) + helpers =====================
 const FAST_GAP = 120;            // ms between the messages of Fast flee (0 = back to back, no waiting)
 function cleanSteps(x) { return String(x || "").toLowerCase().replace(/[^wasd]/g, ""); }
 function chunkSteps(steps) { const out = []; for (let i = 0; i < steps.length; i += FLEE_CHUNK) out.push(steps.slice(i, i + FLEE_CHUNK)); return out; }
@@ -862,7 +863,7 @@ if (mine.some(function (u) { return want[fileKey(u)]; })) return m;
 }
 return null;
 }
-  // part 3
+    // part 3
 const mediaTap = {};
 ["openMediaModal", "openMediaViewer", "openLightbox"].forEach(function (name) {
 let mod = null;
@@ -981,8 +982,21 @@ try { vendetta.ui.toasts.showToast(msg); } catch (e) { say(msg); }
 function onPoliceMsg(ev) {
 try {
 const m = ev && ev.message;
-if (!m || !m.author || !m.author.bot || !isHeistMap(m) || !mentionsMe(m)) return;
+if (!m || !m.author || !m.author.bot || !isHeistMap(m)) return;
 seedPolice(m);
+} catch (e) {}
+}
+const blackoutAlerted = {};
+function onBlackoutAlert(ev) {
+try {
+const m = ev && ev.message;
+if (!m || !m.id || !m.author || !m.author.bot || !isHeistMap(m) || !isBlackout(m)) return;
+const ts = policeStamp(m);
+if (ts && ts - Date.now() / 1000 < -60) return;
+const key = ts || m.id;
+if (blackoutAlerted[key]) return;
+blackoutAlerted[key] = 1;
+timeNotify("BLACKOUT!");
 } catch (e) {}
 }
 function policeTick() {
@@ -1001,7 +1015,9 @@ if (Flux && Flux.subscribe) {
 try {
 Flux.subscribe("MESSAGE_CREATE", onPoliceMsg);
 Flux.subscribe("MESSAGE_UPDATE", onPoliceMsg);
-unpatches.push(function () { try { Flux.unsubscribe("MESSAGE_CREATE", onPoliceMsg); Flux.unsubscribe("MESSAGE_UPDATE", onPoliceMsg); } catch (e) {} });
+Flux.subscribe("MESSAGE_CREATE", onBlackoutAlert);
+Flux.subscribe("MESSAGE_UPDATE", onBlackoutAlert);
+unpatches.push(function () { try { Flux.unsubscribe("MESSAGE_CREATE", onPoliceMsg); Flux.unsubscribe("MESSAGE_UPDATE", onPoliceMsg); Flux.unsubscribe("MESSAGE_CREATE", onBlackoutAlert); Flux.unsubscribe("MESSAGE_UPDATE", onBlackoutAlert); } catch (e) {} });
 } catch (e) {}
 }
 try { const pid = setInterval(policeTick, 1000); unpatches.push(function () { clearInterval(pid); }); } catch (e) {}
@@ -1014,4 +1030,5 @@ Object.defineProperty(exports, "__esModule", { value: true });
 return exports;
 })({});
 
-                                                                  
+
+  
