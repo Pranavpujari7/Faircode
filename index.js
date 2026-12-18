@@ -379,7 +379,7 @@ const AUTO_TYPE_FLEE = false;   // a64: true = plugin types "flee" itself when t
 // a72: floor 1 (the door floor) = the OLD slower timing so the "Do you want to flee?" prompt is seen in time; floors 2+ = fast timing
 const F1_ACK = 1500, F1_GAP = 300, F1_SETTLE = 1500;
 function floorOf(m) { try { const t = (m.embeds || []).map(function (e) { return (e.rawTitle || e.title || ""); }).join(" ") + " " + (m.content || ""); const x = /floor\s*(\d+)/i.exec(t); return x ? +x[1] : 0; } catch (e) { return 0; } }
-const FAST_ACK = 700;           // a64: after each message wait (max ms) for the game's answer so the "Do you want to flee?" prompt can stop us
+const FAST_ACK = 350;           // a64: after each message wait (max ms) for the game's answer so the "Do you want to flee?" prompt can stop us
 const promptAt = {};
 const stopSeen = {};
 const stopAt = {};              // a69: guard / sensor / lost-life message -> STOP everything until Fast flee is tapped again
@@ -539,7 +539,7 @@ function (e) { localState = "unreachable (" + (e && e.message) + ")"; linkDown(e
 if (!cmdCache) setTimeout(function () { getCommand(null, null).then(function () { say("Decode command ready"); }, function () {}); }, 2500);
 
                    // ===================== a76: MENU (Flee / Fast flee / Floor 1 / Floor 2 / Floor 3) + helpers =====================
-const FAST_GAP = 120;            // ms between the messages of Fast flee (0 = back to back, no waiting)
+const FAST_GAP = 0;            // ms between the messages of Fast flee (0 = back to back, no waiting)
 function cleanSteps(x) { return String(x || "").toLowerCase().replace(/[^wasd]/g, ""); }
 function chunkSteps(steps) { const out = []; for (let i = 0; i < steps.length; i += FLEE_CHUNK) out.push(steps.slice(i, i + FLEE_CHUNK)); return out; }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -553,13 +553,13 @@ function inChannel(ch) { return SelectedChannelStore && SelectedChannelStore.get
 // FAST FLEE: ask the bot for the WHOLE route, send ALL the 5-letter messages back to back,
 // wait for the new map, plan again - and keep going until you are standing on the exit.
 const FAST_ROUNDS = 15;        // max plan -> send rounds (floors, stairs, blind spots)
-const FAST_SETTLE = 800;       // ms of silence after the last bot map before planning again
+const FAST_SETTLE = 400;       // ms of silence after the last bot map before planning again
 // returns: "sent" (messages sent) | "exit" (you are on the exit) | "wait" (on a ladder, wait for next floor) | "cancel" | "error"
 async function fastFleeCore(ch, cur) {
 let choice = null, asks = 0;
 const t0 = Date.now();
 const f1 = floorOf(cur) === 1;
-const ACK_MS = f1 ? F1_ACK : FAST_ACK, GAP_MS = f1 ? F1_GAP : FAST_GAP;
+const ACK_MS = FAST_ACK, GAP_MS = FAST_GAP;      // floor 1 now uses the same fast timing as floors 2+
 for (let k = 0; k < 6; k++) {
 let r;
 try { r = await localCall("/fastflee", Object.assign(payload(cur), { buttons: true, choice: choice }), 8000); }
@@ -605,7 +605,7 @@ if (!inChannel(ch)) return null;
 if (stopAt[ch] > t0) return null;
 const m = latestMap(ch, null);
 if (m) { const f = floorOf(m); if (f && f !== fromFloor) return m; }
-await sleep(350);
+await sleep(150);
 }
 return null;
 }
@@ -618,7 +618,7 @@ if (!inChannel(ch)) { say("fast flee stopped: left the channel"); return "left";
 const tStart = Date.now();
 const startFloor = floorOf(cur);                       // a75: plan ONCE per floor - the map is read again only when the floor changes
 if (stopFloor && startFloor === stopFloor) { say("fast flee: reached floor " + stopFloor + " - stopped"); return "target"; }   // a76
-const settleMs = startFloor === 1 ? F1_SETTLE : FAST_SETTLE;
+const settleMs = FAST_SETTLE;                       // floor 1 now uses the same fast timing as floors 2+
 seedPolice(cur);
 lastStairs = false;
 lastRoute = "";
@@ -637,7 +637,7 @@ const nf2 = await waitFloorChange(ch, startFloor, tStart, 25000);
 if (stopAt[ch] > tStart) { toast("Fast flee stopped (guard / sensor / life lost) - tap Fast flee to start again"); return "stop"; }
 if (promptAt[ch] > tStart) { if (AUTO_TYPE_FLEE) sendText(ch, "flee"); return "exit"; }
 if (!nf2) { say("fast flee: floor did not change - stopped"); return "done"; }
-await sleep(600);                                      // let the bot's other replies land, then take the newest map
+await sleep(300);                                      // let the bot's other replies land, then take the newest map
 cur = latestMap(ch, nf2);
 seen[cur.id] = 1;
 continue;
